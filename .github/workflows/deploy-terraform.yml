@@ -1,0 +1,114 @@
+name: Terraform Deploy (per-account, reusable)
+
+# Reusable per-account deploy. The nine-step block exists ONCE here and runs
+# once per account, driven by the caller's matrix. Flow:
+#   init(+lock) -> plan -> [prod only: capture plan -> MANUAL APPROVAL] -> apply
+#
+# Inputs:
+#   account          -> account/dir under terraform/accounts/ and state key segment
+#   environment      -> GitHub Environment (one per account); selects env secrets
+#   require_approval -> prod passes true; gates apply behind the approval issue
+#
+# Secrets (via `secrets: inherit` from the caller):
+#   GATEWAY_ROLE_ARN   (ORG secret)         -> hop-1 role ARN
+#   WORKLOAD_ROLE_ARN  (ENVIRONMENT secret) -> hop-2 role ARN, resolves per env
+#   EXTERNAL_ID        (ENVIRONMENT secret) -> hop-2 ExternalId, resolves per env
+
+on:
+  workflow_call:
+    inputs:
+      account:
+        description: "Account/dir under terraform/accounts/ and the state key segment."
+        required: true
+        type: string
+      environment:
+        description: "GitHub Environment name (one per account); selects per-account env secrets."
+        required: true
+        type: string
+      require_approval:
+        description: "Gate apply behind the manual-approval issue (prod = true)."
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  id-token: write
+  contents: read
+  issues: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}   # env declared HERE so per-account env secrets resolve
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd   # v3.1.2
+
+      - name: Configure AWS credentials (OIDC -> gateway account, hop 1)
+        uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502   # v4.0.2
+        with:
+          role-to-assume: ${{ secrets.GATEWAY_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Assume workload role (chain hop 2)
+        uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502   # v4.0.2
+        with:
+          role-to-assume: ${{ secrets.WORKLOAD_ROLE_ARN }}
+          role-external-id: ${{ secrets.EXTERNAL_ID }}
+          aws-region: us-east-1
+          role-chaining: true
+
+      - name: Resolve account ID (for backend names)
+        id: acct
+        run: echo "id=$(aws sts get-caller-identity --query Account --output text)" >> "$GITHUB_OUTPUT"
+
+      - name: Terraform init (S3 backend + native lock)
+        working-directory: terraform/accounts/${{ inputs.account }}
+        run: |
+          terraform init \
+            -backend-config="bucket=example-tfstate-${{ steps.acct.outputs.id }}" \
+            -backend-config="key=accounts/${{ inputs.account }}/terraform.tfstate" \
+            -backend-config="region=us-east-1" \
+            -backend-config="use_lockfile=true" \
+            -backend-config="encrypt=true"
+
+      - name: Terraform plan
+        working-directory: terraform/accounts/${{ inputs.account }}
+        run: terraform plan -input=false -no-color -out=tfplan
+
+      # Prod only: render the saved plan and expose it (truncated) for the gate.
+      # `terraform show` on the saved plan avoids masking the plan step's exit code.
+      - name: Capture plan for approval issue
+        if: ${{ inputs.require_approval }}
+        id: planout
+        working-directory: terraform/accounts/${{ inputs.account }}
+        run: |
+          terraform show -no-color tfplan > plan.txt
+          {
+            echo 'text<<PLAN_EOF'
+            head -c 60000 plan.txt
+            echo ''
+            echo 'PLAN_EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Manual approval gate (after plan, before apply)
+        if: ${{ inputs.require_approval }}
+        uses: trstringer/manual-approval@a4bd6a6b3f4b1e6b3f2f2f2f2f2f2f2f2f2f2f2f   # vX.Y.Z (replace SHA)
+        with:
+          secret: ${{ github.token }}
+          approvers: approver-one,approver-two   # replace with real GitHub usernames
+          minimum-approvals: 1
+          issue-title: "Approve PROD deploy: ${{ inputs.account }}"
+          issue-body: |
+            Staging applied. Review the prod plan below, then comment 'approved' or 'denied'.
+
+            ```
+            ${{ steps.planout.outputs.text }}
+            ```
+
+      - name: Terraform apply (applies the approved plan)
+        working-directory: terraform/accounts/${{ inputs.account }}
+        run: terraform apply -input=false -auto-approve tfplan

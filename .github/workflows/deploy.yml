@@ -1,0 +1,101 @@
+name: Deploy (orchestrator)
+
+# Flow:
+#   lint + security scan
+#     -> staging: matrix over staging accounts, each: init(+lock) -> plan -> apply
+#     -> prod:    matrix over prod accounts,    each: init(+lock) -> plan -> MANUAL APPROVAL -> apply
+#
+# The per-account deploy (the nine-step block) lives ONCE in the reusable
+# workflow deploy-terraform.yml; the staging/prod jobs below fan it out with a
+# matrix (one leg per account). Staging must fully finish before prod starts,
+# enforced by needs: (not by environment names).
+#
+# Prod gate: a manual-approval step opens an issue and blocks until an approver
+# comments. The prod plan is posted into the issue, so the decision is informed.
+# One approval issue opens per prod account.
+#
+# Secrets model:
+#   GATEWAY_ROLE_ARN   (ORG secret)         -> hop-1 role ARN (same for all envs)
+#   WORKLOAD_ROLE_ARN  (ENVIRONMENT secret) -> hop-2 role ARN, resolves per env
+#   EXTERNAL_ID        (ENVIRONMENT secret) -> hop-2 ExternalId, resolves per env
+#   -> ONE GitHub Environment PER ACCOUNT (env name = account name). Env secrets
+#      are per-environment, so each account's distinct EXTERNAL_ID + WORKLOAD_ROLE_ARN
+#      stay secret only if each account has its own environment.
+#
+# State backend (per account):
+#   bucket = example-tfstate-<accountid>   (account ID resolved at runtime)
+#   S3-native lockfile (use_lockfile), no DynamoDB
+#
+# In a multi-repo setup this file lives in a central .github repo and is called
+# by a thin, SHA-pinned consumer workflow in each infrastructure repo.
+
+on:
+  workflow_call: {}
+
+permissions:
+  id-token: write
+  contents: read
+  issues: write          # required: manual-approval gate opens an issue
+
+concurrency:
+  group: deploy-${{ github.repository }}
+  cancel-in-progress: false      # queue overlapping runs; never kill a deploy mid-apply
+
+jobs:
+  # 1. Quality gate. No environment -> cannot read env secrets, needs no AWS.
+  lint-and-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd   # v3.1.2
+
+      - name: Terraform fmt check (lint, whole tf tree)
+        run: terraform fmt -check -recursive
+        working-directory: terraform
+
+      - name: Terraform validate (representative root)
+        run: |
+          terraform init -backend=false
+          terraform validate
+        working-directory: terraform/accounts/workload-a-staging   # any one root; smoke-tests the shared modules
+
+      - name: Security scan (Trivy IaC, whole tf tree)
+        uses: aquasecurity/trivy-action@dc5a429b52fcf669ce959baa2c2dd26090d2a6c4   # v0.29.0
+        with:
+          scan-type: config
+          scan-ref: terraform
+          exit-code: '1'              # fail the build on findings
+          severity: CRITICAL,HIGH     # which severities block; widen to add MEDIUM/LOW
+          hide-progress: true
+
+  # 2. Staging deploy: matrix over the staging accounts.
+  deploy-staging:
+    needs: lint-and-scan
+    strategy:
+      fail-fast: false               # one account failing must NOT cancel the others mid-apply
+      matrix:
+        account: [workload-a-staging, workload-b-staging]
+    uses: ./.github/workflows/deploy-terraform.yml
+    with:
+      account: ${{ matrix.account }}
+      environment: ${{ matrix.account }}   # env name = account name (env-per-account)
+      require_approval: false
+    secrets: inherit
+
+  # 3. Prod deploy: matrix over the prod accounts. Plan runs BEFORE approval so
+  #    approvers see the diff. One approval issue opens per prod account.
+  deploy-prod:
+    needs: deploy-staging
+    strategy:
+      fail-fast: false
+      matrix:
+        account: [workload-a-prod, workload-b-prod]
+    uses: ./.github/workflows/deploy-terraform.yml
+    with:
+      account: ${{ matrix.account }}
+      environment: ${{ matrix.account }}
+      require_approval: true
+    secrets: inherit

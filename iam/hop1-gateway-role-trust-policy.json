@@ -1,0 +1,24 @@
+{
+  "Version": "2012-10-17",
+  "Comment": "Trust policy for the hop-1 role in the GATEWAY account. Trusts the GitHub OIDC provider, scoped to specific repo + deployment environments. Exact match (StringEquals), aud conditioned, no cross-boundary wildcards. Account ID 111122223333 is the gateway account (AWS documentation example value).",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": {
+        "Federated": "arn:aws:iam::111122223333:oidc-provider/token.actions.githubusercontent.com"
+      },
+      "Action": "sts:AssumeRoleWithWebIdentity",
+      "Condition": {
+        "StringEquals": {
+          "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+          "token.actions.githubusercontent.com:sub": [
+            "repo:your-org/infrastructure:environment:workload-a-prod",
+            "repo:your-org/infrastructure:environment:workload-a-staging",
+            "repo:your-org/infrastructure:environment:workload-b-prod",
+            "repo:your-org/infrastructure:environment:workload-b-staging"
+          ]
+        }
+      }
+    }
+  ]
+}

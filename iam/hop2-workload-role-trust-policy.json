@@ -1,0 +1,18 @@
+{
+  "Version": "2012-10-17",
+  "Comment": "Trust policy for the hop-2 role in a WORKLOAD account (this example: workload-a). Trusts ONLY the gateway account as principal AND requires this workload's distinct external ID. The external ID is the per-account boundary: it lives only in this workload's GitHub environment, so no other environment's run can assume this role. Replace <WORKLOAD_A_EXTERNAL_ID> with a value unique per account (kept as a GitHub environment secret, never committed). 111122223333 = gateway account (AWS example value).",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::111122223333:root"
+      },
+      "Action": "sts:AssumeRole",
+      "Condition": {
+        "StringEquals": {
+          "sts:ExternalId": "<WORKLOAD_A_EXTERNAL_ID>"
+        }
+      }
+    }
+  ]
+}

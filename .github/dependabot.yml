@@ -1,0 +1,21 @@
+version: 2
+updates:
+  # Keep SHA-pinned GitHub Actions current. Dependabot advances the pinned
+  # commit SHA (and its version comment) as new releases ship, as reviewable
+  # PRs -- the automation that keeps immutable pins from rotting. See ADR-0006.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: "ci(deps)"
+
+  # Terraform provider / module version updates.
+  - package-ecosystem: "terraform"
+    directory: "/terraform"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: "tf(deps)"
