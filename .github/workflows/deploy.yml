@@ -63,7 +63,7 @@ jobs:
         working-directory: terraform/accounts/workload-a-staging   # any one root; smoke-tests the shared modules
 
       - name: Security scan (Trivy IaC, whole tf tree)
-        uses: aquasecurity/trivy-action@dc5a429b52fcf669ce959baa2c2dd26090d2a6c4   # v0.29.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25   # v0.29.0
         with:
           scan-type: config
           scan-ref: terraform
