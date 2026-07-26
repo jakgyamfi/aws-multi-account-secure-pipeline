@@ -48,13 +48,13 @@ jobs:
         uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd   # v3.1.2
 
       - name: Configure AWS credentials (OIDC -> gateway account, hop 1)
-        uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502   # v4.0.2
+        uses: aws-actions/configure-aws-credentials@e6de054238d6b7531b4efff3b6587d9aade6a06c   # v6.2.3
         with:
           role-to-assume: ${{ secrets.GATEWAY_ROLE_ARN }}
           aws-region: us-east-1
 
       - name: Assume workload role (chain hop 2)
-        uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502   # v4.0.2
+        uses: aws-actions/configure-aws-credentials@e6de054238d6b7531b4efff3b6587d9aade6a06c   # v6.2.3
         with:
           role-to-assume: ${{ secrets.WORKLOAD_ROLE_ARN }}
           role-external-id: ${{ secrets.EXTERNAL_ID }}
